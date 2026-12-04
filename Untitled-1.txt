@@ -1,0 +1,115 @@
+// ==================== 浙江中医药大学实验室安全教育平台 ====================
+const ZCMUProject = lib.Project.create({
+  name: "浙江中医药大学实验室安全教育平台",
+  domains: ["sysaq.zcmu.edu.cn"],
+  scripts: {
+    study: new lib.Script({
+      name: "🖥️ 视频学习",
+      matches: [
+        ["安全视频列表", "/lab-study-front/security/safetyVideoList"]
+      ],
+      namespace: "zcmu.study",
+      configs: {
+        notes: {
+          defaultValue: lib.$ui.notes([
+            "进入视频列表页面后，脚本会自动播放第一个未完成的视频，",
+            "播放完毕后自动跳转到下一个，直至全部完成。"
+          ]).outerHTML
+        },
+        playbackRate: {
+          label: "视频倍速",
+          tag: "select",
+          options: [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3].map(rate => [rate.toString(), rate + " x"]),
+          defaultValue: "1"
+        },
+        volume: {
+          label: "音量",
+          attrs: { type: "range", step: "0.05", min: "0", max: "1" },
+          defaultValue: 0.5,
+          onload() {
+            createRangeTooltip(this, "0.5", (val) => `${parseFloat(val) * 100}%`);
+          }
+        },
+        // 若视频页面有特殊的“下一节”选择器，可在此自定义（默认会自动匹配常见按钮）
+        nextSelector: {
+          label: "下一节按钮选择器（CSS）",
+          attrs: {
+            placeholder: "留空则自动查找",
+            title: "例如 .next-btn 或 a[onclick*='next']"
+          },
+          defaultValue: ""
+        }
+      },
+      oncomplete() {
+        // 页面加载完毕后自动开始
+        this.methods.start();
+      },
+      methods() {
+        return {
+          start: async function () {
+            // 等待视频元素出现
+            const video = await waitForMedia({ timeout: 30 * 1000 });
+            if (!video) {
+              lib.$message.error("未找到视频，请检查页面是否正常加载。");
+              return;
+            }
+
+            // 应用倍速和音量
+            video.playbackRate = parseFloat(this.cfg.playbackRate);
+            video.volume = this.cfg.volume;
+
+            // 播放视频
+            const success = await playMedia(() => video.play());
+            if (!success) {
+              lib.$message.warn("视频播放失败，可能需手动点击页面后再试。");
+              return;
+            }
+
+            // 监听播放结束
+            video.onended = async () => {
+              lib.$message.info("当前视频播放完毕，正在查找下一节...");
+              // 延迟等待可能出现的弹窗或进度提交
+              await lib.$.sleep(2000);
+
+              // 查找下一节按钮
+              let nextBtn = null;
+              const customSelector = this.cfg.nextSelector;
+              if (customSelector) {
+                nextBtn = document.querySelector(customSelector);
+              }
+              if (!nextBtn) {
+                // 常见按钮文本匹配
+                const candidates = [
+                  "下一节", "下一课", "下一个", "Next", "继续学习", "进入下一节"
+                ];
+                const allButtons = Array.from(document.querySelectorAll("button, a, span, div[role='button']"));
+                nextBtn = allButtons.find(el => {
+                  const text = el.textContent.trim();
+                  return candidates.some(key => text.includes(key));
+                });
+              }
+              // 也可能是一个链接跳转
+              if (!nextBtn) {
+                // 尝试查找类名包含 next 的元素
+                nextBtn = document.querySelector("[class*='next']");
+              }
+
+              if (nextBtn) {
+                lib.$message.info("找到下一节，正在跳转...");
+                nextBtn.click();
+                // 等待页面刷新后重新执行
+                setTimeout(() => this.methods.start(), 3000);
+              } else {
+                lib.$message.success("所有视频已学完！");
+                CommonProject.scripts.settings.methods.notificationBySetting(
+                  "实验室安全视频全部完成！",
+                  { extraTitle: "浙江中医药大学安全平台" }
+                );
+              }
+            };
+          }
+        };
+      }
+    })
+  }
+});
